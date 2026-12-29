@@ -50,25 +50,29 @@ def discover_gateway(
 def extract_gateway(payload: Any) -> str | None:
     """Pull gateway_base_url out of `sprite-env connectors find` JSON.
 
-    Accepts a dict, a list of connector dicts, or a dict wrapping them
-    under a "connectors"/"results"/"items" key.
+    The live Sprites output wraps entries as
+    {"candidates": [{"connector": {...}, "match": "connected"}, ...]},
+    so walk the payload recursively: any dict with match=connected
+    whose own fields or nested "connector" dict carry a gateway URL.
     """
-    candidates: list[dict[str, Any]] = []
     if isinstance(payload, dict):
-        candidates.append(payload)
-        for key in ("connectors", "results", "items"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                candidates.extend(v for v in value if isinstance(v, dict))
+        if payload.get("match") == "connected":
+            for source in (payload, payload.get("connector")):
+                if isinstance(source, dict):
+                    gateway = source.get("gateway_base_url") or source.get(
+                        "gateway"
+                    )
+                    if isinstance(gateway, str) and gateway.startswith("http"):
+                        return gateway.rstrip("/")
+        for value in payload.values():
+            found = extract_gateway(value)
+            if found:
+                return found
     elif isinstance(payload, list):
-        candidates.extend(v for v in payload if isinstance(v, dict))
-
-    for candidate in candidates:
-        if candidate.get("match") != "connected":
-            continue
-        gateway = candidate.get("gateway_base_url") or candidate.get("gateway")
-        if isinstance(gateway, str) and gateway.startswith("http"):
-            return gateway.rstrip("/")
+        for item in payload:
+            found = extract_gateway(item)
+            if found:
+                return found
     return None
 
 
